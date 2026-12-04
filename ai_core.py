@@ -1,5 +1,13 @@
-"""Modul inti AI: baca gambar, deteksi tangan, hitung fitur, prediksi huruf BISINDO."""
+"""Modul inti AI: baca gambar, deteksi tangan, hitung fitur, prediksi huruf BISINDO.
+
+Alur pemakaian (dipanggil dari app.py):
+  baca_gambar -> deteksi_tangan -> hitung_fitur -> prediksi_top3 -> gambar_kerangka
+"""
+import os
 from pathlib import Path
+
+# Sembunyikan pesan INFO/WARNING internal MediaPipe (tidak mengubah hasil). Harus sebelum import mediapipe.
+os.environ.setdefault("GLOG_minloglevel", "2")
 
 import cv2
 import joblib
@@ -59,6 +67,7 @@ def buat_detektor(sensitivitas=0.3):
             base_options=mp_python.BaseOptions(model_asset_path=str(HAND_MODEL)),
             num_hands=2,
             min_hand_detection_confidence=sensitivitas,
+            min_hand_presence_confidence=sensitivitas,   # default 0.5; sering menolak tangan kecil
         )
     )
 
