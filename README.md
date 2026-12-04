@@ -37,8 +37,9 @@ BISINDO-Recognition/
 ```
 
 ## Dependensi
-# Dependensi proyek (Python 3.12). Pasang dengan:  pip install -r requirements.txt
-# Angka = versi minimum yang dibutuhkan kode. Versi yang dipakai saat pengembangan ada di README.
+
+```
+python 3.12 atau lebih
 streamlit>=1.40         # aplikasi web (butuh st.container(key=...) dan st.rerun)
 mediapipe>=0.10         # deteksi 21 titik tangan (API HandLandmarker)
 opencv-python>=4.8      # baca gambar, kamera, gambar kerangka
@@ -46,6 +47,7 @@ numpy>=1.26
 pandas>=2.0
 scikit-learn>=1.3       # SVM, kalibrasi skor, pencarian parameter
 matplotlib>=3.8         # confusion matrix dan contoh gambar
+```
 
 ## Persiapan
 
