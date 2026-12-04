@@ -94,6 +94,18 @@ def hitung_fitur(tangan):
     return fitur.flatten()
 
 
+def tambah_jarak(X):
+    """Tambahkan fitur jarak antar titik penting (pergelangan, ujung jari, pangkal jari) ke 84 angka dasar.
+    Jarak tidak berubah walau tangan sedikit miring atau berpindah, jadi lebih tahan terhadap beda orang/kamera.
+    Dipakai di dalam model (lihat latih_model.py), sehingga aplikasi tidak perlu mengubah apa pun."""
+    titik = np.asarray(X, dtype=float).reshape(len(X), 2, 21, 2)
+    penting = [0, 3, 4, 5, 8, 9, 12, 13, 16, 17, 20]             # 11 titik per tangan
+    dua_tangan = titik[:, :, penting, :].reshape(len(X), -1, 2)  # 22 titik per foto
+    jarak = np.linalg.norm(dua_tangan[:, :, None, :] - dua_tangan[:, None, :, :], axis=-1)
+    i, j = np.triu_indices(dua_tangan.shape[1], k=1)             # tiap pasangan titik sekali saja
+    return np.hstack([np.asarray(X, dtype=float), jarak[:, i, j]])
+
+
 # ---------------------------------------------------------------- 4. Prediksi
 def muat_model():
     return joblib.load(MODEL_PATH)

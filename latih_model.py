@@ -1,16 +1,12 @@
 # %% [markdown]
-# # Latih model BISINDO (versi lebih jujur dan lebih tahan banting)
-# Pengganti cell 4-5 di notebook lama. Letakkan di folder utama proyek, jalankan cell satu per satu.
+# # Latih model BISINDO (versi ringkas)
+# Letakkan di folder utama proyek, jalankan cell satu per satu (Run Cell).
 # Prasyarat: data/processed/landmarks.csv dari diagnosa_deteksi.py (cell 5).
 #
-# Perbedaan dengan pelatihan lama:
-#   1. Data uji berisi ORANG/SESI yang belum dilihat model (bukan foto kembar), jadi akurasinya jujur.
-#   2. Data latih diperbanyak (augmentasi) agar model tidak kaget dengan variasi kecil.
-#   3. Parameter SVM dicari otomatis, bukan ditebak.
-#   4. Huruf yang sering tertukar ditampilkan, supaya tahu apa yang perlu diperbaiki.
-#   5. Model akhir punya skor keyakinan (dibutuhkan aplikasi).
+# Alur: muat data -> bagi per blok foto -> cari parameter SVM -> nilai -> latih final dan simpan
 
-# %% 1. Muat data
+# %% 1. Muat data dan pengaturan
+import importlib
 from collections import Counter
 from pathlib import Path
 
@@ -20,124 +16,91 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import ConfusionMatrixDisplay, classification_report
-from sklearn.model_selection import GridSearchCV, GroupKFold, GroupShuffleSplit
+from sklearn.model_selection import GridSearchCV, GroupKFold, GroupShuffleSplit, train_test_split
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.svm import SVC
+
+import ai_core as ai
+
+importlib.reload(ai)                  # selalu pakai ai_core.py terbaru, walau kernel sudah lama menyala
 
 CSV = Path("data/processed/landmarks.csv")
 MODEL_PATH = Path("models/bisindo_svm.joblib")
-FOLDER_HASIL = Path("hasil")
-FOLDER_HASIL.mkdir(exist_ok=True)
-PAKAI_AUGMENTASI = True          # False = latih tanpa data tambahan (lebih cepat)
+PAKAI_FITUR_JARAK = True              # coba True dan False, bandingkan akurasinya untuk laporan
 
 df = pd.read_csv(CSV)
-kolom_fitur = [k for k in df.columns if k not in ("label", "file", "kelompok")]
-# to_numpy(...) memastikan array NumPy biasa (pandas 3 memakai tipe Arrow yang tidak cocok dengan scikit-learn)
-X = df[kolom_fitur].to_numpy(dtype=float)
+X = df[[k for k in df.columns if k not in ("label", "file", "kelompok")]].to_numpy(dtype=float)
 y = df["label"].to_numpy(dtype=str)
-kelompok = df["kelompok"].to_numpy(dtype=str)
 
-# Kalau kode orang/sesi tidak terbaca (kurang dari 3 kelompok), pakai blok 30 baris berurutan.
-# Foto kembar biasanya bersebelahan, jadi satu blok tidak akan terbagi ke data latih dan uji sekaligus.
-if len(set(kelompok)) < 3:
-    print("PERINGATAN: kelompok orang/sesi tidak terbaca. Memakai blok 30 baris berurutan.")
-    kelompok = (np.arange(len(df)) // 30).astype(str)
+# Kelompok = blok 20 nomor foto berurutan (mis. 'K_0091_AR.jpg' -> nomor 91 -> blok 4).
+# Foto bernomor dekat hampir kembar; satu blok tidak akan terbagi ke data latih dan uji sekaligus.
+nomor = df["file"].str.extract(r"^[A-Za-z]+_(\d+)")[0].fillna("0").astype(int)
+kelompok = (nomor // 20).astype(str).to_numpy(dtype=str)
+assert len(set(kelompok)) >= 3, "Nomor foto tidak terbaca dari nama file. Cek kolom 'file' di CSV."
 
-print(f"Data: {len(df)} baris, {len(set(y))} huruf, {len(set(kelompok))} kelompok")
-print(pd.Series(y).value_counts().sort_index().to_string())
-
-# %% 2. Bagi data: kelompok yang masuk data uji TIDAK ikut dilatih
-pembagi = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-idx_latih, idx_uji = next(pembagi.split(X, y, groups=kelompok))
-X_latih, y_latih, kelompok_latih = X[idx_latih], y[idx_latih], kelompok[idx_latih]
-X_uji, y_uji = X[idx_uji], y[idx_uji]
-
-print("Data latih:", len(X_latih), "| data uji:", len(X_uji))
-print("Kelompok uji:", sorted(set(kelompok[idx_uji]))[:10])
-tidak_terlatih = set(y_uji) - set(y_latih)
-if tidak_terlatih:
-    print("PERINGATAN: huruf ini ada di data uji tapi tidak di data latih:", sorted(tidak_terlatih))
+print(f"{len(df)} baris | {len(set(y))} huruf | {len(set(kelompok))} blok foto")
 
 
-# %% 3. Augmentasi: perbanyak data latih dengan variasi kecil
-def augmentasi(X, label, kali=3, seed=0):
-    """Tiap baris diputar sedikit (maks 12 derajat), diubah ukurannya (±10%), dan diberi noise kecil."""
-    acak = np.random.default_rng(seed)
-    titik = X.reshape(len(X), 2, 21, 2)                         # (baris, tangan, titik, x/y)
-    ada_tangan = (np.abs(titik).sum(axis=(2, 3)) > 0)[:, :, None, None]   # slot tangan kosong tetap kosong
-
-    hasil_X, hasil_label = [X], [label]
-    for _ in range(kali):
-        sudut = np.radians(acak.uniform(-12, 12, size=(len(X), 1, 1)))
-        skala = acak.uniform(0.9, 1.1, size=(len(X), 1, 1, 1))
-        x, y_ = titik[..., 0], titik[..., 1]
-        baru = np.stack([x * np.cos(sudut) - y_ * np.sin(sudut),
-                         x * np.sin(sudut) + y_ * np.cos(sudut)], axis=-1)
-        baru = (baru * skala + acak.normal(0, 0.01, baru.shape)) * ada_tangan
-        hasil_X.append(baru.reshape(len(X), -1))
-        hasil_label.append(label)
-    return np.vstack(hasil_X), np.concatenate(hasil_label)
+def buat_model(pengklasifikasi):
+    """Rangkaian model: (fitur jarak) -> standarisasi -> pengklasifikasi. Semuanya ikut tersimpan."""
+    langkah = [FunctionTransformer(ai.tambah_jarak)] if PAKAI_FITUR_JARAK else []
+    return make_pipeline(*langkah, StandardScaler(), pengklasifikasi)
 
 
-X_fit, y_fit = augmentasi(X_latih, y_latih) if PAKAI_AUGMENTASI else (X_latih, y_latih)
-print("Data latih setelah augmentasi:", len(X_fit))
+# %% 2. Bagi data: blok foto yang masuk data uji TIDAK ikut dilatih
+for seed in range(100):               # cari pembagian: data uji 15-30% dan semua huruf ikut dilatih
+    pembagi = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=seed)
+    idx_latih, idx_uji = next(pembagi.split(X, y, groups=kelompok))
+    if 0.15 <= len(idx_uji) / len(X) <= 0.30 and set(y[idx_uji]) <= set(y[idx_latih]):
+        break
 
-# %% 4. Cari parameter SVM terbaik (validasi silang per kelompok, tanpa augmentasi agar cepat)
+print(f"Data latih: {len(idx_latih)} | data uji: {len(idx_uji)} ({len(idx_uji) / len(X):.0%})")
+
+# %% 3. Cari parameter SVM terbaik (validasi silang per blok foto)
 cari = GridSearchCV(
-    make_pipeline(StandardScaler(), SVC(class_weight="balanced")),
+    buat_model(SVC(class_weight="balanced")),
     param_grid={"svc__C": [3, 10, 30, 100], "svc__gamma": ["scale", 0.02]},
     cv=GroupKFold(n_splits=3),
     n_jobs=-1,
 )
-cari.fit(X_latih, y_latih, groups=kelompok_latih)
+cari.fit(X[idx_latih], y[idx_latih], groups=kelompok[idx_latih])
 print("Parameter terbaik:", cari.best_params_)
 print("Akurasi validasi silang:", round(cari.best_score_, 4))
 
-# %% 5. Bandingkan model pada data uji (orang/sesi yang belum pernah dilihat)
-calon = {
-    "SVM (hasil tuning)": clone(cari.best_estimator_),
-    "Random Forest": RandomForestClassifier(n_estimators=300, class_weight="balanced", n_jobs=-1, random_state=42),
-}
-for nama, model in calon.items():
-    model.fit(X_fit, y_fit)
-    print(f"{nama:20s} akurasi uji: {model.score(X_uji, y_uji):.4f}")
+# %% 4. Nilai pada data uji (blok foto yang belum pernah dilihat model)
+prediksi = cari.best_estimator_.predict(X[idx_uji])
+print("Akurasi uji (jujur):", round(np.mean(prediksi == y[idx_uji]), 4))
+print(classification_report(y[idx_uji], prediksi, zero_division=0))
 
-# %% 6. Baca kesalahan: huruf mana yang tertukar?
-model_terbaik = calon["SVM (hasil tuning)"]
-prediksi = model_terbaik.predict(X_uji)
-
-print(classification_report(y_uji, prediksi, zero_division=0))
-print("Pasangan paling sering tertukar (asli -> tebakan):")
-for (asli, tebakan), jumlah in Counter((a, b) for a, b in zip(y_uji, prediksi) if a != b).most_common(8):
+print("Pasangan huruf yang paling sering tertukar (asli -> tebakan):")
+for (asli, tebakan), jumlah in Counter((a, b) for a, b in zip(y[idx_uji], prediksi) if a != b).most_common(8):
     print(f"  {asli} -> {tebakan}: {jumlah}x")
 
+Path("hasil").mkdir(exist_ok=True)
 fig, ax = plt.subplots(figsize=(11, 11))
-ConfusionMatrixDisplay.from_predictions(y_uji, prediksi, ax=ax, xticks_rotation=90, colorbar=False)
-fig.savefig(FOLDER_HASIL / "confusion_matrix.png", dpi=150, bbox_inches="tight")
+ConfusionMatrixDisplay.from_predictions(y[idx_uji], prediksi, ax=ax, xticks_rotation=90, colorbar=False)
+fig.savefig("hasil/confusion_matrix.png", dpi=150, bbox_inches="tight")
 plt.show()
 
-# %% 7. Latih model akhir dengan SEMUA data, beri skor keyakinan, lalu simpan
-# Akurasi untuk laporan: pakai angka dari cell 5 (data uji sekarang ikut dilatih, jadi tidak bisa dinilai lagi).
-terbaik = cari.best_params_
-X_semua, y_semua = augmentasi(X, y) if PAKAI_AUGMENTASI else (X, y)
+# Pembanding untuk laporan: pembagian acak (cara lama) terlihat lebih tinggi karena foto kembar ikut terbagi
+X_a, X_b, y_a, y_b = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+model_acak = clone(cari.best_estimator_).fit(X_a, y_a)
+print("Akurasi pembagian ACAK (cara lama, bocor):", round(model_acak.score(X_b, y_b), 4))
 
-model_akhir = make_pipeline(
-    StandardScaler(),
+# %% 5. Latih model akhir dengan SEMUA data, beri skor keyakinan, lalu simpan
+# Untuk laporan pakai akurasi dari cell 4 (data uji sekarang ikut dilatih, jadi tidak bisa dinilai lagi).
+terbaik = cari.best_params_
+model_akhir = buat_model(
     CalibratedClassifierCV(
         SVC(C=terbaik["svc__C"], gamma=terbaik["svc__gamma"], class_weight="balanced"),
         cv=3,
-    ),
+    )
 )
-model_akhir.fit(X_semua, y_semua)
+model_akhir.fit(X, y)
 
 MODEL_PATH.parent.mkdir(exist_ok=True)
 joblib.dump(model_akhir, MODEL_PATH)
 print("Model disimpan di", MODEL_PATH, "| punya skor keyakinan:", hasattr(model_akhir, "predict_proba"))
-# %%
-print(df["file"].sample(10, random_state=1).to_list())
-print(df["kelompok"].value_counts().head(10))
-print(df.groupby("label")["kelompok"].nunique().describe())
 # %%
