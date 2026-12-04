@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="id">
+<!--
+  KOMPONEN KAMERA DENGAN TIMER
+  Tujuan : mengambil foto otomatis setelah hitungan, supaya pengguna tidak perlu
+           menekan tombol saat kedua tangannya sedang membentuk huruf.
+  Alur   : nyalakan kamera -> tombol "Mulai timer" -> Pose, 1, 2, 3 -> foto diambil
+           -> foto dikirim ke Python (app.py) sebagai teks base64.
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kamera dengan timer</title>
+<style>
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap");
+
+/* Warna sama dengan styles.css di aplikasi utama */
+:root {
+  --tinta: #151a3d;
+  --tinta-redup: #484e78;
+  --aksen: #0a7c86;
+  --tepi: rgb(255 255 255 / 0.9);
+  --font: "Plus Jakarta Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+html, body { margin: 0; background: transparent; color: var(--tinta); font-family: var(--font); }
+body { padding: 0.25rem 0 0.5rem; }
+[hidden] { display: none !important; }
+
+/* ---------- Layar: pratinjau kamera atau foto hasil ---------- */
+.layar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-block-size: 12rem;
+  max-inline-size: 38rem;
+  overflow: hidden;
+  border-radius: 1.1rem;
+  border: 1px solid var(--tepi);
+  background: rgb(255 255 255 / 0.55);
+}
+.layar :is(video, img) { display: block; inline-size: 100%; block-size: auto; }
+
+.pesan { position: absolute; margin: 0; padding: 1rem; max-inline-size: 28rem; text-align: center; color: var(--tinta-redup); line-height: 1.6; }
+
+/* ---------- Hitungan di tengah layar ---------- */
+.hitung { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.hitung span {
+  display: grid;
+  place-items: center;
+  inline-size: 9rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-size: 4.5rem;
+  font-weight: 800;
+  line-height: 1;
+  background:
+    radial-gradient(circle at 30% 22%, #fff, transparent 40%),
+    rgb(255 255 255 / 0.75);                 /* cukup putih agar angka terbaca di atas video apa pun */
+  backdrop-filter: blur(10px) saturate(160%);
+  box-shadow: inset 0 3px 2px #fff, inset 0 0 0 1px var(--tepi), 0 18px 40px -10px rgb(21 26 61 / 0.45);
+}
+.hitung span.kata { font-size: 2.3rem; }        /* "Pose" lebih kecil daripada angka */
+
+@media (prefers-reduced-motion: no-preference) {
+  .hitung span { animation: muncul 300ms ease-out both; }
+}
+@keyframes muncul { from { scale: 0.8; opacity: 0; } }
+
+/* Kilat singkat saat foto diambil */
+.kilat { position: absolute; inset: 0; background: white; opacity: 0; pointer-events: none; }
+.kilat.aktif { animation: kilat 350ms ease-out; }
+@keyframes kilat { from { opacity: 0.8; } to { opacity: 0; } }
+
+/* ---------- Tombol dan status ---------- */
+.kontrol { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; margin-block-start: 0.75rem; }
+.kontrol p { margin: 0; color: var(--tinta-redup); font-size: 0.95rem; line-height: 1.5; }
+
+button {
+  min-block-size: 2.75rem;
+  padding-inline: 1.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--tepi);
+  color: var(--tinta);
+  font: 600 1rem var(--font);
+  cursor: pointer;
+  background: linear-gradient(180deg, #fff, rgb(255 255 255 / 0.55));
+  box-shadow: inset 0 1px 0 #fff, 0 8px 20px -8px rgb(60 70 140 / 0.4);
+  transition: scale 150ms ease-out;
+}
+button:active:not(:disabled) { scale: 0.97; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--aksen); outline-offset: 3px; }
+button.utama {
+  color: #fff;
+  font-weight: 700;
+  border-color: var(--aksen);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--aksen) 80%, white), var(--aksen));
+}
+
+@media (forced-colors: active) {
+  .layar, .hitung span, button { border: 1px solid CanvasText; background: Canvas; backdrop-filter: none; box-shadow: none; }
+}
+</style>
+</head>
+<body>
+  <div class="layar">
+    <video id="video" autoplay muted playsinline hidden></video>
+    <img id="foto" alt="Foto yang diambil dari kamera" hidden>
+    <p class="pesan" id="pesan">Meminta izin kamera…</p>
+    <div class="hitung" id="hitung" role="status" aria-live="assertive" hidden></div>
+    <div class="kilat" id="kilat"></div>
+  </div>
+
+  <div class="kontrol">
+    <button class="utama" id="mulai" disabled>Mulai timer 4 detik</button>
+    <button id="ulang" hidden>Ambil ulang</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </div>
+
+<script>
+// Urutan hitungan: tiap langkah tampil 1 detik, foto diambil setelah langkah terakhir (total 4 detik).
+// Ingin hitung mundur? Ganti menjadi ["Pose", "3", "2", "1"].
+const URUTAN = ["Pose", "1", "2", "3"];
+const MS_PER_LANGKAH = 1000;
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), foto = $("foto"), pesan = $("pesan"), hitung = $("hitung");
+const kilat = $("kilat"), mulai = $("mulai"), ulang = $("ulang"), status = $("status");
+let stream = null;   // aliran kamera yang sedang menyala
+
+
+// ---------- 1. Menghubungkan komponen ke Streamlit (tanpa library tambahan) ----------
+function kirim(type, data = {}) {
+  window.parent.postMessage({ isStreamlitMessage: true, type, ...data }, "*");
+}
+kirim("streamlit:componentReady", { apiVersion: 1 });
+
+// Beri tahu Streamlit tinggi komponen ini, dan perbarui kalau ukurannya berubah
+const sesuaikanTinggi = () =>
+  kirim("streamlit:setFrameHeight", { height: Math.ceil(document.body.getBoundingClientRect().height) });
+new ResizeObserver(sesuaikanTinggi).observe(document.body);
+
+
+// ---------- 2. Kamera ----------
+async function nyalakanKamera() {
+  // Kembali ke keadaan awal: tampilkan pesan, sembunyikan foto lama
+  foto.hidden = true;
+  video.hidden = true;
+  pesan.hidden = false;
+  pesan.textContent = "Meminta izin kamera…";
+  mulai.hidden = false;
+  mulai.disabled = true;
+  ulang.hidden = true;
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    pesan.textContent = "Browser memblokir kamera di alamat ini. Buka aplikasi lewat localhost, atau pakai Upload foto.";
+    return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+      audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+    video.hidden = false;
+    pesan.hidden = true;
+    mulai.disabled = false;
+    status.textContent = "Siapkan pose, lalu tekan Mulai timer. Tangan bebas, foto diambil otomatis.";
+  } catch (e) {
+    pesan.textContent = "Kamera tidak bisa diakses. Izinkan akses kamera di browser lalu muat ulang halaman, atau pakai Upload foto.";
+    status.textContent = "";
+  }
+}
+
+function matikanKamera() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+}
+
+
+// ---------- 3. Timer dan pengambilan foto ----------
+const tunggu = (ms) => new Promise((selesai) => setTimeout(selesai, ms));
+
+function tampilkanHitungan(teks) {
+  const lingkaran = document.createElement("span");   // elemen baru tiap langkah, supaya animasi muncul lagi
+  lingkaran.textContent = teks;
+  if (isNaN(Number(teks))) lingkaran.className = "kata";
+  hitung.replaceChildren(lingkaran);
+  hitung.hidden = false;
+}
+
+async function jalankanTimer() {
+  mulai.disabled = true;
+  status.textContent = "Timer berjalan. Bentuk huruf dengan kedua tangan.";
+  for (const teks of URUTAN) {
+    tampilkanHitungan(teks);
+    await tunggu(MS_PER_LANGKAH);
+  }
+  hitung.hidden = true;
+  ambilFoto();
+}
+
+function ambilFoto() {
+  // Salin satu frame video ke kanvas lalu ubah jadi JPEG (tidak dibalik, sama seperti data latih)
+  const kanvas = document.createElement("canvas");
+  kanvas.width = video.videoWidth;
+  kanvas.height = video.videoHeight;
+  kanvas.getContext("2d").drawImage(video, 0, 0);
+  const dataUrl = kanvas.toDataURL("image/jpeg", 0.92);
+
+  // Efek kilat, tampilkan foto, matikan kamera
+  kilat.classList.remove("aktif");
+  void kilat.offsetWidth;                // memaksa animasi diulang
+  kilat.classList.add("aktif");
+  foto.src = dataUrl;
+  foto.hidden = false;
+  video.hidden = true;
+  matikanKamera();
+  mulai.hidden = true;
+  ulang.hidden = false;
+  status.textContent = "Foto tersimpan.";
+
+  // Kirim ke Python. "waktu" membedakan foto baru dari foto lama.
+  kirim("streamlit:setComponentValue", { value: { gambar: dataUrl, waktu: Date.now() }, dataType: "json" });
+}
+
+
+// ---------- 4. Tombol dan mulai ----------
+mulai.addEventListener("click", jalankanTimer);
+ulang.addEventListener("click", () => { status.textContent = ""; nyalakanKamera(); });
+window.addEventListener("pagehide", matikanKamera);
+
+nyalakanKamera();
+</script>
+</body>
+</html>

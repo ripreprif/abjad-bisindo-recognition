@@ -1,0 +1,384 @@
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
+
+/* ==========================================================================
+   GAYA "LIQUID GLASS" TEMA TERANG
+   Ide: panel kaca putih tembus pandang melayang di atas latar pastel.
+   Acuan: Modern Web Guidance (token CSS, ruang warna oklab, aksesibilitas).
+   Catatan: tidak memakai @layer, karena CSS Streamlit tanpa layer akan
+   selalu mengalahkan CSS ber-layer.
+   ========================================================================== */
+
+
+/* ---------- 1. Token: semua warna dan ukuran diatur di sini ---------- */
+
+/* Angka 0-100 untuk cincin dan bar skor. inherits: true agar terbaca oleh ::before */
+@property --p { syntax: "<number>"; inherits: true; initial-value: 0; }
+
+:root {
+  /* Warna dasar */
+  --kertas: #f3f5fd;        /* latar halaman */
+  --tinta: #151a3d;         /* teks utama */
+  --tinta-redup: #484e78;   /* teks pendukung */
+  --aksen: #0a7c86;         /* tombol utama, cincin skor, fokus keyboard */
+
+  /* Warna latar aurora */
+  --biru: #8fb4ff;
+  --ungu: #c3a6ff;
+  --persik: #ffc9a8;
+  --mint: #9fe8d6;
+
+  /* Kaca: makin besar --kaca-isi, makin putih dan buram */
+  --kaca-isi: 0.55;
+  --kaca-blur: 22px;
+  --tepi: rgb(255 255 255 / 0.9);
+
+  /* Bentuk dan font */
+  --radius-panel: 1.75rem;
+  --radius-kecil: 1.1rem;
+  --radius-pil: 999px;
+  --jarak: 1.25rem;
+  --font: "Plus Jakarta Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  accent-color: var(--aksen);
+}
+
+/* Pengguna yang mematikan transparansi: panel dibuat hampir solid */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --kaca-isi: 0.96; --kaca-blur: 0px; }
+}
+
+/* Pengguna yang meminta kontras lebih tinggi */
+@media (prefers-contrast: more) {
+  :root { --kaca-isi: 0.95; --tinta-redup: var(--tinta); --tepi: var(--tinta); }
+}
+
+
+/* ---------- 2. Latar aurora ---------- */
+
+.stApp {
+  color: var(--tinta);
+  font-family: var(--font);
+  background-color: var(--kertas);
+  background-image:
+    radial-gradient(46rem 34rem at 8% 6% in oklab, color-mix(in oklab, var(--biru) 75%, transparent), transparent 70%),
+    radial-gradient(40rem 32rem at 92% 14% in oklab, color-mix(in oklab, var(--ungu) 70%, transparent), transparent 70%),
+    radial-gradient(44rem 34rem at 78% 96% in oklab, color-mix(in oklab, var(--mint) 75%, transparent), transparent 70%),
+    radial-gradient(34rem 26rem at 10% 90% in oklab, color-mix(in oklab, var(--persik) 70%, transparent), transparent 70%);
+  background-attachment: fixed;   /* latar diam, panel bergerak di atasnya */
+}
+
+[data-testid="stHeader"] { background: transparent; }
+
+[data-testid="stMainBlockContainer"] {
+  max-width: 72rem;
+  padding: 3rem clamp(1rem, 4vw, 3rem) 6rem;
+}
+
+
+/* ---------- 3. Tipografi ---------- */
+
+.stApp :is(p, li, label, h1, h2, h3, h4, button, input, textarea, summary, th, td) { font-family: var(--font); }
+
+.stApp h1 {
+  font-size: clamp(2rem, 1.3rem + 2.6vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  padding: 0;
+  margin-block-end: 1.25rem;
+}
+.stApp :is(h2, h3) { font-weight: 700; text-wrap: balance; }
+.stApp li { line-height: 1.65; }
+.stApp [data-testid="stCaptionContainer"] { color: var(--tinta-redup); }
+[data-testid="stWidgetLabel"] p { font-weight: 600; }
+
+
+/* ---------- 4. Panel kaca (sidebar, kotak .kaca, dan st.container(key="pane-...")) ---------- */
+
+.kaca,
+[class*="st-key-pane"],
+[data-testid="stSidebar"] {
+  background:
+    linear-gradient(140deg, rgb(255 255 255 / 0.6), transparent 45%),   /* kilau di sudut kiri atas */
+    rgb(255 255 255 / var(--kaca-isi));                                   /* dasar putih tembus pandang */
+  border: 1px solid var(--tepi);
+  backdrop-filter: blur(var(--kaca-blur)) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 #fff,                          /* tepi atas berkilau */
+    0 2px 4px rgb(60 70 140 / 0.08),
+    0 14px 32px -10px rgb(60 70 140 / 0.28);     /* bayangan lembut agar panel terlihat melayang */
+}
+
+.kaca,
+[class*="st-key-pane"] {
+  border-radius: var(--radius-panel);
+  padding: clamp(1.1rem, 3vw, 2rem);
+}
+
+[data-testid="stSidebar"] { border-width: 0 1px 0 0; }
+[data-testid="stSidebar"] > div:first-child { background: transparent; }
+
+/* Judul di dalam panel */
+.kaca h2,
+[class*="st-key-pane"] :is(h2, h3) { font-size: 1.35rem; margin: 0 0 0.9rem; padding: 0; }
+.jarak { margin-block-end: var(--jarak); }
+
+/* Browser tanpa backdrop-filter: panel dibuat solid agar tetap terbaca */
+@supports not (backdrop-filter: blur(1px)) {
+  .kaca, [class*="st-key-pane"], [data-testid="stSidebar"] { background: rgb(255 255 255 / 0.96); }
+}
+
+
+/* ---------- 5. Kontrol Streamlit: menu, tombol, input, peringatan ---------- */
+
+/* Pilihan radio berbentuk pil (menu samping dan sumber gambar) */
+[data-testid="stRadio"] :is([data-testid="stRadioOption"], [role="radiogroup"] > label) {
+  min-height: 2.75rem;
+  align-items: center;
+  padding: 0.35rem 1rem;
+  border-radius: var(--radius-pil);
+  border: 1px solid transparent;
+  background: rgb(255 255 255 / 0.5);
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+[data-testid="stRadio"] :is([data-testid="stRadioOption"], [role="radiogroup"] > label):hover {
+  background: rgb(255 255 255 / 0.85);
+}
+[data-testid="stRadio"] :is([data-testid="stRadioOption"], [role="radiogroup"] > label):has(input:checked) {
+  background: color-mix(in oklab, var(--aksen) 14%, white);
+  border-color: var(--aksen);
+}
+[data-testid="stRadio"] [data-testid="stRadioGroup"] { gap: 0.5rem; }
+
+/* Tombol kaca; tombol utama berwarna aksen */
+.stButton > button,
+[data-testid="stFileUploaderDropzone"] button {
+  min-height: 2.75rem;                 /* target sentuh minimal 44px */
+  padding-inline: 1.4rem;
+  border-radius: var(--radius-pil);
+  color: var(--tinta);
+  font-weight: 600;
+  background: linear-gradient(180deg, #fff, rgb(255 255 255 / 0.55));
+  border: 1px solid var(--tepi);
+  box-shadow: inset 0 1px 0 #fff, 0 8px 20px -8px rgb(60 70 140 / 0.4);
+  transition: scale 150ms ease-out, box-shadow 150ms ease-out;
+}
+.stButton > button:active:not(:disabled) { scale: 0.97; }
+.stButton > button:is([kind="primary"], [data-testid="stBaseButton-primary"]) {
+  color: #fff;
+  font-weight: 700;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--aksen) 80%, white), var(--aksen));
+  border-color: var(--aksen);
+}
+
+/* Cincin fokus keyboard */
+.stApp :is(button, a, input, summary, [tabindex]):focus-visible,
+[data-testid="stRadio"] :has(input:focus-visible) {
+  outline: 2px solid var(--aksen);
+  outline-offset: 3px;
+}
+
+/* Area unggah foto */
+[data-testid="stFileUploaderDropzone"] {
+  border-radius: var(--radius-kecil);
+  border: 1.5px dashed rgb(21 26 61 / 0.35);
+  background: rgb(255 255 255 / 0.5);
+}
+[data-testid="stImage"] img { border-radius: var(--radius-kecil); }
+
+/* Peringatan (error, warning, success) */
+[data-testid="stAlert"] {
+  border-radius: var(--radius-kecil);
+  border: 1px solid var(--tepi);
+  backdrop-filter: blur(14px);
+}
+
+/* "Bagaimana hasil ini didapat?" */
+[data-testid="stExpander"] details {
+  border-radius: var(--radius-kecil);
+  border: 1px solid var(--tepi);
+  background: rgb(255 255 255 / var(--kaca-isi));
+}
+
+
+/* ---------- 6. Komponen buatan sendiri ---------- */
+
+/* Merek di sidebar */
+.merek { display: flex; align-items: center; gap: 0.75rem; margin-block-end: 1.25rem; }
+.merek__lensa {
+  inline-size: 2.75rem;
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.9), transparent 40%),
+    linear-gradient(145deg, var(--biru), var(--aksen));
+  box-shadow: inset 0 -4px 8px rgb(10 124 134 / 0.3), 0 6px 16px -4px rgb(60 70 140 / 0.5);
+}
+.merek__nama { font-weight: 800; font-size: 1.1rem; line-height: 1.15; }
+.merek__sub { color: var(--tinta-redup); font-size: 0.85rem; }
+
+/* Beranda: judul + ilustrasi kerangka tangan */
+.hero {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  align-items: center;
+  gap: 2rem;
+  margin-block-end: var(--jarak);
+}
+.hero h1 { margin: 0 0 1rem; }
+.hero p { color: var(--tinta-redup); font-size: 1.05rem; margin: 0; }
+
+.tangan { inline-size: min(100%, 17rem); justify-self: center; overflow: visible; }
+.tangan__garis { fill: none; stroke: var(--aksen); stroke-width: 2.5; stroke-linecap: round; }
+.tangan__titik { fill: #fff; stroke: var(--aksen); stroke-width: 2; filter: drop-shadow(0 2px 3px rgb(10 124 134 / 0.35)); }
+
+/* Satu-satunya gerak otomatis: kerangka tergambar saat halaman dibuka */
+@media (prefers-reduced-motion: no-preference) {
+  .tangan__garis { stroke-dasharray: 1; animation: gambar 900ms ease-out both; animation-delay: calc(var(--i) * 35ms); }
+  .tangan__titik { animation: muncul 400ms ease-out both; animation-delay: calc(var(--i) * 35ms + 500ms); }
+}
+@keyframes gambar { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes muncul { from { opacity: 0; } }
+
+/* Beranda: dua kotak bantuan dan daftar huruf */
+.bantuan {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  gap: var(--jarak);
+  margin-block-end: var(--jarak);
+}
+.bantuan :is(ol, ul) { margin: 0; padding-inline-start: 1.25rem; color: var(--tinta-redup); }
+.bantuan li { margin: 0; }
+.bantuan li + li { margin-block-start: 0.4rem; }
+
+.stApp .huruf-daftar { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+.huruf-daftar li {
+  margin: 0;
+  min-inline-size: 2.1rem;
+  padding: 0.2rem 0.5rem;
+  text-align: center;
+  font-weight: 700;
+  border-radius: 0.7rem;
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid var(--tepi);
+}
+
+/* Hasil: huruf di dalam "lensa" kaca dengan cincin skor keyakinan */
+.hasil {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: var(--jarak);
+  align-items: center;
+}
+.hasil__judul { margin: 0 0 0.75rem; color: var(--tinta-redup); font-weight: 600; }
+.hasil__skor { margin: 0.6rem 0 0; text-align: center; font-weight: 700; }
+.hasil__skor small { display: block; color: var(--tinta-redup); font-weight: 500; }
+
+.lensa {
+  position: relative;
+  inline-size: min(100%, 12.5rem);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 22%, #fff, transparent 40%),
+    linear-gradient(145deg, rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.2));
+  backdrop-filter: blur(14px) saturate(170%);
+  box-shadow:
+    inset 0 3px 2px #fff,
+    inset 0 -14px 24px rgb(143 180 255 / 0.3),
+    inset 0 0 0 1px var(--tepi),
+    0 18px 40px -12px rgb(60 70 140 / 0.45);
+}
+.lensa::before {     /* cincin: terisi sebesar --p persen */
+  content: "";
+  position: absolute;
+  inset: 0.45rem;
+  border-radius: 50%;
+  background: conic-gradient(var(--aksen) calc(var(--p) * 1%), rgb(21 26 61 / 0.1) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 0.55rem), #000 calc(100% - 0.5rem));
+}
+.lensa__huruf { font-size: clamp(4rem, 3rem + 4vw, 5.5rem); font-weight: 800; line-height: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .lensa::before { animation: isi 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }   /* cincin terisi saat hasil muncul */
+}
+@keyframes isi { from { --p: 0; } }
+
+/* Tiga kandidat teratas */
+.stApp .peringkat { margin: 0 0 1rem; padding: 0; list-style: none; display: grid; gap: 0.7rem; }
+.peringkat li { margin: 0; display: grid; grid-template-columns: 2rem 1fr 4.2rem; align-items: center; gap: 0.75rem; }
+.peringkat__huruf { font-weight: 800; font-size: 1.15rem; }
+.peringkat__bar { block-size: 0.7rem; border-radius: var(--radius-pil); background: rgb(21 26 61 / 0.1); overflow: hidden; }
+.peringkat__bar::after {
+  content: "";
+  display: block;
+  block-size: 100%;
+  inline-size: calc(var(--p) * 1%);
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--aksen), color-mix(in oklab, var(--aksen) 55%, var(--mint)));
+}
+.peringkat__nilai { text-align: end; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* Halaman Tentang: alur sistem 5 langkah */
+.stApp .alur {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: langkah;
+}
+.alur li {
+  margin: 0;
+  counter-increment: langkah;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-kecil);
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid var(--tepi);
+  font-weight: 600;
+}
+.alur li::before {
+  content: counter(langkah);
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  aspect-ratio: 1;
+  margin-inline-end: 0.5rem;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--aksen);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+.alur small { display: block; margin-block-start: 0.25rem; color: var(--tinta-redup); font-weight: 400; }
+
+/* Tabel riwayat (bisa digulir ke samping di layar kecil) */
+.gulir {
+  overflow-x: auto;
+  border-radius: var(--radius-kecil);
+  border: 1px solid var(--tepi);
+  background: rgb(255 255 255 / 0.6);
+}
+.riwayat { inline-size: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.riwayat :is(th, td) { padding: 0.65rem 1rem; text-align: start; white-space: nowrap; }
+.riwayat th { color: var(--tinta-redup); font-weight: 600; font-size: 0.9rem; }
+.riwayat tbody tr + tr td { border-block-start: 1px solid rgb(21 26 61 / 0.1); }
+
+
+/* ---------- 7. Mode kontras tinggi Windows (Forced Colors) ---------- */
+
+@media (forced-colors: active) {
+  .kaca, [class*="st-key-pane"], [data-testid="stSidebar"], .lensa, .gulir {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}

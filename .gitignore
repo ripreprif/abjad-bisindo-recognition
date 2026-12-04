@@ -1,0 +1,20 @@
+# Virtual Environment & Cache Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.streamlit/
+
+# Dataset & Hasil Ekstraksi Fitur (Ukuran Besar)
+data/
+dataset/
+raw_images/
+*.csv
+*.npy
+
+# File Model & Bobot Terlatih (Gunakan Git LFS jika perlu disimpan)
+models/*.pkl
+models/*.joblib
+models/*.h5
+models/*.pt
