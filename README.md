@@ -144,4 +144,5 @@ Buka `diagnosa_deteksi.py` dan `latih_model.py` di VS Code, lalu jalankan **cell
 
 ---
 
-*Dataset: BISINDO (Mendeley Data) · Deteksi tangan: Google MediaPipe Hand Landmarker*
+- *Dataset: BISINDO (Mendeley Data) https://data.mendeley.com/datasets/4xnkvr88tk/1*
+- *Deteksi tangan: Google MediaPipe Hand Landmarker*
