@@ -1,9 +1,9 @@
 # %% [markdown]
-# # Latih model BISINDO (versi ringkas)
+# # Latih & Bandingkan Model BISINDO (SVM vs Random Forest)
 # Letakkan di folder utama proyek, jalankan cell satu per satu (Run Cell).
 # Prasyarat: data/processed/landmarks.csv dari diagnosa_deteksi.py (cell 5).
 #
-# Alur: muat data -> bagi per blok foto -> cari parameter SVM -> nilai -> latih final dan simpan
+# Alur: muat data -> bagi per blok foto -> tuning SVM & RF -> bandingkan -> latih model terbaik & simpan
 
 # %% 1. Muat data dan pengaturan
 import importlib
@@ -16,7 +16,8 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.metrics import ConfusionMatrixDisplay, classification_report
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import ConfusionMatrixDisplay, accuracy_score, classification_report, f1_score
 from sklearn.model_selection import GridSearchCV, GroupKFold, GroupShuffleSplit, train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
@@ -43,10 +44,13 @@ assert len(set(kelompok)) >= 3, "Nomor foto tidak terbaca dari nama file. Cek ko
 print(f"{len(df)} baris | {len(set(y))} huruf | {len(set(kelompok))} blok foto")
 
 
-def buat_model(pengklasifikasi):
-    """Rangkaian model: (fitur jarak) -> standarisasi -> pengklasifikasi. Semuanya ikut tersimpan."""
+def buat_model(pengklasifikasi, pakai_scaler=True):
+    """Rangkaian model: (fitur jarak) -> (standarisasi) -> pengklasifikasi. Semuanya ikut tersimpan."""
     langkah = [FunctionTransformer(ai.tambah_jarak)] if PAKAI_FITUR_JARAK else []
-    return make_pipeline(*langkah, StandardScaler(), pengklasifikasi)
+    if pakai_scaler:
+        langkah.append(StandardScaler())
+    langkah.append(pengklasifikasi)
+    return make_pipeline(*langkah)
 
 
 # %% 2. Bagi data: blok foto yang masuk data uji TIDAK ikut dilatih
@@ -58,20 +62,57 @@ for seed in range(100):               # cari pembagian: data uji 15-30% dan semu
 
 print(f"Data latih: {len(idx_latih)} | data uji: {len(idx_uji)} ({len(idx_uji) / len(X):.0%})")
 
-# %% 3. Cari parameter SVM terbaik (validasi silang per blok foto)
-cari = GridSearchCV(
-    buat_model(SVC(class_weight="balanced")),
-    param_grid={"svc__C": [3, 10, 30, 100], "svc__gamma": ["scale", 0.02]},
-    cv=GroupKFold(n_splits=3),
+# %% 3. Cari parameter terbaik untuk SVM dan Random Forest (validasi silang per blok foto)
+cv_grup = GroupKFold(n_splits=3)
+
+cari_svm = GridSearchCV(
+    buat_model(SVC(class_weight="balanced"), pakai_scaler=True),
+    param_grid={"svc__C": [10, 30, 100, 300], "svc__gamma": ["scale", 0.02, 0.005, 0.002]},
+    cv=cv_grup,
     n_jobs=-1,
 )
-cari.fit(X[idx_latih], y[idx_latih], groups=kelompok[idx_latih])
-print("Parameter terbaik:", cari.best_params_)
-print("Akurasi validasi silang:", round(cari.best_score_, 4))
+cari_svm.fit(X[idx_latih], y[idx_latih], groups=kelompok[idx_latih])
 
-# %% 4. Nilai pada data uji (blok foto yang belum pernah dilihat model)
-prediksi = cari.best_estimator_.predict(X[idx_uji])
-print("Akurasi uji (jujur):", round(np.mean(prediksi == y[idx_uji]), 4))
+cari_rf = GridSearchCV(
+    buat_model(RandomForestClassifier(class_weight="balanced", random_state=42, n_jobs=-1), pakai_scaler=False),
+    param_grid={"randomforestclassifier__n_estimators": [200, 400], "randomforestclassifier__max_depth": [None, 20, 30]},
+    cv=cv_grup,
+    n_jobs=-1,
+)
+cari_rf.fit(X[idx_latih], y[idx_latih], groups=kelompok[idx_latih])
+
+# %% 4. Bandingkan SVM vs Random Forest pada data uji (blok foto yang belum pernah dilihat model)
+pred_svm = cari_svm.best_estimator_.predict(X[idx_uji])
+pred_rf = cari_rf.best_estimator_.predict(X[idx_uji])
+
+perbandingan = pd.DataFrame([
+    {
+        "Model": "SVM (RBF)",
+        "Akurasi CV": round(cari_svm.best_score_, 4),
+        "Akurasi Uji": round(accuracy_score(y[idx_uji], pred_svm), 4),
+        "F1-Macro": round(f1_score(y[idx_uji], pred_svm, average="macro"), 4),
+        "F1-Weighted": round(f1_score(y[idx_uji], pred_svm, average="weighted"), 4),
+        "Parameter Terbaik": str(cari_svm.best_params_),
+    },
+    {
+        "Model": "Random Forest",
+        "Akurasi CV": round(cari_rf.best_score_, 4),
+        "Akurasi Uji": round(accuracy_score(y[idx_uji], pred_rf), 4),
+        "F1-Macro": round(f1_score(y[idx_uji], pred_rf, average="macro"), 4),
+        "F1-Weighted": round(f1_score(y[idx_uji], pred_rf, average="weighted"), 4),
+        "Parameter Terbaik": str(cari_rf.best_params_),
+    },
+])
+print("\n=== PERBANDINGAN SVM vs RANDOM FOREST ===")
+print(perbandingan.to_string(index=False))
+
+# Pilih model terbaik berdasarkan Akurasi Uji
+pakai_svm = accuracy_score(y[idx_uji], pred_svm) >= accuracy_score(y[idx_uji], pred_rf)
+nama_terbaik = "SVM (RBF)" if pakai_svm else "Random Forest"
+prediksi = pred_svm if pakai_svm else pred_rf
+estimator_terbaik = cari_svm.best_estimator_ if pakai_svm else cari_rf.best_estimator_
+
+print(f"\nModel terbaik: {nama_terbaik}")
 print(classification_report(y[idx_uji], prediksi, zero_division=0))
 
 print("Pasangan huruf yang paling sering tertukar (asli -> tebakan):")
@@ -81,23 +122,42 @@ for (asli, tebakan), jumlah in Counter((a, b) for a, b in zip(y[idx_uji], predik
 Path("hasil").mkdir(exist_ok=True)
 fig, ax = plt.subplots(figsize=(11, 11))
 ConfusionMatrixDisplay.from_predictions(y[idx_uji], prediksi, ax=ax, xticks_rotation=90, colorbar=False)
+ax.set_title(f"Confusion Matrix - {nama_terbaik}")
 fig.savefig("hasil/confusion_matrix.png", dpi=150, bbox_inches="tight")
-plt.show()
+plt.close(fig)
 
 # Pembanding untuk laporan: pembagian acak (cara lama) terlihat lebih tinggi karena foto kembar ikut terbagi
 X_a, X_b, y_a, y_b = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
-model_acak = clone(cari.best_estimator_).fit(X_a, y_a)
+model_acak = clone(estimator_terbaik).fit(X_a, y_a)
 print("Akurasi pembagian ACAK (cara lama, bocor):", round(model_acak.score(X_b, y_b), 4))
 
 # %% 5. Latih model akhir dengan SEMUA data, beri skor keyakinan, lalu simpan
 # Untuk laporan pakai akurasi dari cell 4 (data uji sekarang ikut dilatih, jadi tidak bisa dinilai lagi).
-terbaik = cari.best_params_
-model_akhir = buat_model(
-    CalibratedClassifierCV(
-        SVC(C=terbaik["svc__C"], gamma=terbaik["svc__gamma"], class_weight="balanced"),
-        cv=3,
+if pakai_svm:
+    p = cari_svm.best_params_
+    model_akhir = buat_model(
+        CalibratedClassifierCV(
+            SVC(C=p["svc__C"], gamma=p["svc__gamma"], class_weight="balanced"),
+            cv=3,
+        ),
+        pakai_scaler=True,
     )
-)
+else:
+    p = cari_rf.best_params_
+    model_akhir = buat_model(
+        CalibratedClassifierCV(
+            RandomForestClassifier(
+                n_estimators=p["randomforestclassifier__n_estimators"],
+                max_depth=p["randomforestclassifier__max_depth"],
+                class_weight="balanced",
+                random_state=42,
+                n_jobs=-1,
+            ),
+            cv=3,
+        ),
+        pakai_scaler=False,
+    )
+
 model_akhir.fit(X, y)
 
 MODEL_PATH.parent.mkdir(exist_ok=True)
