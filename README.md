@@ -124,14 +124,14 @@ Buka `diagnosa_deteksi.py` dan `latih_model.py` di VS Code, lalu jalankan **cell
 
 ---
 
-## Hasil Evaluasi (Isi dari Output Anda)
+## Hasil Evaluasi
 
 | Metrik | Nilai |
 |---|---|
-| Gambar terproses | … dari … |
-| Akurasi uji (per blok foto) | … |
-| Akurasi pembagian acak (pembanding) | … |
-| Pasangan huruf paling tertukar | … |
+| Gambar terproses |  7241 dari 6112 |
+| Akurasi uji (per blok foto) | 7% |
+| Akurasi pembagian acak (pembanding) | 68% |
+| Pasangan huruf paling tertukar | C dengan D |
 
 ---
 
